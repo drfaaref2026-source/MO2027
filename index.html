@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>إدارة أرباح المساهمين</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --line: #cbd5e1;
+      --dark: #0b0f19;
+      --accent: #0f766e;
+      --forecast: #2563eb;
+      --danger: #b91c1c;
+      --ok: #15803d;
+    }
+    * { box-sizing: border-box; font-family: Tahoma, Arial, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--ink); padding: 10px; }
+    .app { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+
+    /* الشريط الإخباري الداكن المتحرك والقابل للسحب وإعادة الترتيب */
+    .ticker-wrap {
+      background: var(--dark);
+      color: #f8fafc;
+      border-radius: 10px;
+      padding: 8px 10px;
+      border: 1px solid #1e293b;
+      overflow: hidden;
+      position: relative;
+    }
+    .ticker-track {
+      display: flex;
+      gap: 8px;
+      width: max-content;
+      animation: scrollTicker 26s linear infinite;
+    }
+    .ticker-wrap:hover .ticker-track,
+    .ticker-wrap.paused .ticker-track { animation-play-state: paused; }
+    @keyframes scrollTicker {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(50%); }
+    }
+    .ticker-item {
+      background: #172033;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 12px;
+      white-space: nowrap;
+      cursor: grab;
+      user-select: none;
+    }
+    .ticker-item.dragging { opacity: 0.5; border-color: #38bdf8; }
+
+    /* البطاقات والأكورديون */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .card-head {
+      width: 100%;
+      background: #f8fafc;
+      border: 0;
+      padding: 12px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: bold;
+      font-size: 14px;
+      cursor: pointer;
+      text-align: right;
+    }
+    .card-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+    .card.collapsed .card-body { display: none; }
+
+    /* صفوف التحكم المضغوطة */
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .field { flex: 1 1 150px; display: flex; flex-direction: column; gap: 4px; }
+    label { font-size: 12px; color: var(--muted); }
+    input, select, button {
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      font-size: 13px;
+    }
+    button { cursor: pointer; font-weight: bold; border: 0; }
+    .btn-ok { background: var(--ok); color: #fff; }
+    .btn-blue { background: var(--forecast); color: #fff; }
+    .btn-dark { background: #1e293b; color: #fff; }
+    .btn-danger { background: var(--danger); color: #fff; }
+
+    /* كروت المساهمين */
+    .partners { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .p-box { background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 8px; text-align: center; }
+    .p-box strong { display: block; font-size: 13px; }
+    .p-box span { font-size: 13px; color: var(--accent); font-weight: bold; }
+
+    /* الجراف */
+    canvas { width: 100%; height: 260px; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 6px; text-align: center; }
+    th { background: #f1f5f9; }
+    .hint { font-size: 11px; color: var(--muted); }
+  </style>
+</head>
+<body>
+<div class="app">
+
+  <!-- الشريط الإخباري المتحرك القابل للسحب -->
+  <div class="ticker-wrap" id="tickerWrap" title="اسحب البطاقات لإعادة ترتيبها أو المس للإيقاف">
+    <div class="ticker-track" id="tickerTrack"></div>
+  </div>
+
+  <!-- ملخص المساهمين -->
+  <div class="card">
+    <button class="card-head" onclick="toggleCard(this)">
+      <span>ملخص الأرصدة الحالية (تخزين محلي)</span>
+      <span>▾</span>
+    </button>
+    <div class="card-body">
+      <div class="partners" id="partnersSummary"></div>
+      <div class="row">
+        <button class="btn-dark" onclick="exportJSON()">تصدير JSON</button>
+        <button class="btn-dark" onclick="document.getElementById('importFile').click()">استيراد JSON</button>
+        <button class="btn-danger" onclick="resetSample()">إعادة تحميل بيانات 1111</button>
+        <input type="file" id="importFile" accept=".json" style="display:none" onchange="importJSON(event)" />
+      </div>
+    </div>
+  </div>
+
+  <!-- 1. المدخلات الرئيسية (فعلية) -->
+  <div class="card">
+    <button class="card-head" onclick="toggleCard(this)">
+      <span>1. المدخلات الرئيسية (أرباح فعلية / سحب أو إيداع)</span>
+      <span>▾</span>
+    </button>
+    <div class="card-body">
+      <div class="row">
+        <div class="field">
+          <label>الفترة / التاريخ</label>
+          <input type="text" id="inPeriod" placeholder="مثال: 2025-02" />
+        </div>
+        <div class="field">
+          <label>نوع الإدخال</label>
+          <select id="inType" onchange="toggleProfitMode()">
+            <option value="profit">أرباح فعلية</option>
+            <option value="flow">سحب أو إيداع (سالب للسحب)</option>
+          </select>
+        </div>
+        <div class="field" id="profitModeBox">
+          <label>طريقة الربح</label>
+          <select id="profitMode">
+            <option value="rate">نسبة مئوية من رأس المال (%)</option>
+            <option value="cash">سيولة مباشرة (مبلغ)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>القيمة</label>
+          <input type="number" step="any" id="inValue" placeholder="مثال: 12.5 أو 250000" />
+        </div>
+      </div>
+      <div class="row">
+        <button class="btn-ok" onclick="addActualEntry()">حفظ في السجل الفعلي</button>
+        <span class="hint">يُحسب التوزيع تلقائياً بالاسكريبت دون تدخل يدوي.</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. المدخلات التنبؤية -->
+  <div class="card">
+    <button class="card-head" onclick="toggleCard(this)">
+      <span>2. المدخلات التنبؤية (محاكاة فترة قادمة)</span>
+      <span>▾</span>
+    </button>
+    <div class="card-body">
+      <div class="row">
+        <div class="field">
+          <label>نسبة الربح المتوقعة للفترة القادمة (%)</label>
+          <input type="number" step="any" id="fcRate" value="12.5" />
+        </div>
+        <div class="field">
+          <label>عدد الفترات المتوقعة</label>
+          <input type="number" min="1" max="12" id="fcCount" value="3" />
+        </div>
+        <div class="field">
+          <label>وضع الجراف</label>
+          <select id="chartMode" onchange="renderAll()">
+            <option value="combined">فعلي + تنبؤي (مدمج)</option>
+            <option value="actual">فعلي فقط</option>
+            <option value="forecast">تنبؤي فقط</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <button class="btn-blue" onclick="renderAll()">تحديث التحليل والجراف</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. التحليل والجراف -->
+  <div class="card">
+    <button class="card-head" onclick="toggleCard(this)">
+      <span>3. التحليل والجراف (محسوب بالاسكريبت)</span>
+      <span>▾</span>
+    </button>
+    <div class="card-body">
+      <canvas id="chartCanvas" width="680" height="260"></canvas>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>الفترة</th>
+              <th>النوع</th>
+              <th>الربح/الحركة</th>
+              <th>الإجمالي</th>
+              <th>MO</th>
+              <th>SARA</th>
+              <th>SORAYA</th>
+            </tr>
+          </thead>
+          <tbody id="ledgerBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const STORAGE_KEY = 'partners_ledger_v1';
+const TICKER_KEY = 'partners_ticker_order_v1';
+
+// بيانات أولية مستخلصة من ملف 1111.xlsx (الفعلي فقط)
+const SAMPLE_DATA = [
+  { period: '2023-04', type: 'init', value: 2616000, total: 2616000, mo: 2516000, sara: 100000, soraya: 0 },
+  { period: '2023-05', type: 'flow', value: 95000, total: 2711000, mo: 2516000, sara: 100000, soraya: 95000 },
+  { period: '2023-07', type: 'profit_rate', value: 12.5, total: 3046000, mo: 2825500, sara: 112500, soraya: 108000 },
+  { period: '2023-08a', type: 'flow', value: -750000, total: 2296000, mo: 2156000, sara: 60000, soraya: 80000 },
+  { period: '2023-08b', type: 'flow', value: -250000, total: 2046000, mo: 1906000, sara: 60000, soraya: 80000 },
+  { period: '2023-10', type: 'profit_cash', value: 255000, total: 2800000, mo: 2607500, sara: 102500, soraya: 90000 },
+  { period: '2024-01', type: 'profit_rate', value: 15, total: 3220000, mo: 2998625, sara: 117875, soraya: 103500 },
+  { period: '2024-04', type: 'profit_rate', value: 15, total: 3703000, mo: 3448418.75, sara: 135556.25, soraya: 119025 },
+  { period: '2024-07a', type: 'profit_rate', value: 10, total: 4073300, mo: 3793260.625, sara: 149111.875, soraya: 130927.5 },
+  { period: '2024-07b', type: 'flow', value: 100000, total: 4173300, mo: 3793260.625, sara: 149111.875, soraya: 230927.5 },
+  { period: '2024-10', type: 'profit_rate', value: 10, total: 4587296.67, mo: 4172586.69, sara: 164023.06, soraya: 250686.92 },
+  { period: '2024-11m', type: 'profit_rate', value: 3.33, total: 4740206.56, mo: 4311672.91, sara: 169490.50, soraya: 259043.15 }
+];
+
+function loadData() {
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if (!raw) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(SAMPLE_DATA));
+    return structuredClone(SAMPLE_DATA);
+  }
+  return JSON.parse(raw);
+}
+
+function saveData(rows) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+}
+
+function resetSample() {
+  saveData(SAMPLE_DATA);
+  renderAll();
+}
+
+function toggleCard(btn) {
+  btn.parentElement.classList.toggle('collapsed');
+}
+
+function toggleProfitMode() {
+  const isProfit = document.getElementById('inType').value === 'profit';
+  document.getElementById('profitModeBox').style.display = isProfit ? 'flex' : 'none';
+}
+
+function addActualEntry() {
+  const rows = loadData();
+  const last = rows[rows.length - 1];
+  const period = document.getElementById('inPeriod').value.trim() || `P-${rows.length + 1}`;
+  const type = document.getElementById('inType').value;
+  const val = Number(document.getElementById('inValue').value);
+  if (!Number.isFinite(val)) return alert('أدخل رقماً صحيحاً');
+
+  let newTotal = last.total;
+  let profitAmt = 0;
+  let entryType = type;
+
+  if (type === 'profit') {
+    const mode = document.getElementById('profitMode').value;
+    profitAmt = mode === 'rate' ? last.total * (val / 100) : val;
+    newTotal = last.total + profitAmt;
+    entryType = mode === 'rate' ? 'profit_rate' : 'profit_cash';
+  } else {
+    newTotal = last.total + val;
+  }
+
+  const sumP = (last.mo + last.sara + last.soraya) || 1;
+  const wMo = last.mo / sumP, wSara = last.sara / sumP, wSor = last.soraya / sumP;
+  const delta = newTotal - last.total;
+
+  rows.push({
+    period,
+    type: entryType,
+    value: val,
+    total: newTotal,
+    mo: last.mo + delta * wMo,
+    sara: last.sara + delta * wSara,
+    soraya: last.soraya + delta * wSor
+  });
+
+  saveData(rows);
+  document.getElementById('inValue').value = '';
+  renderAll();
+}
+
+function computeForecast(rows) {
+  const rate = Number(document.getElementById('fcRate').value) || 0;
+  const count = Math.max(1, Math.min(12, Number(document.getElementById('fcCount').value) || 3));
+  const last = rows[rows.length - 1];
+  const sumP = (last.mo + last.sara + last.soraya) || 1;
+  const wMo = last.mo / sumP, wSara = last.sara / sumP, wSor = last.soraya / sumP;
+
+  let curTotal = last.total, curMo = last.mo, curSara = last.sara, curSor = last.soraya;
+  const out = [];
+  for (let i = 1; i <= count; i++) {
+    const profit = curTotal * (rate / 100);
+    curTotal += profit;
+    curMo += profit * wMo;
+    curSara += profit * wSara;
+    curSor += profit * wSor;
+    out.push({ period: `تنبؤ +${i}`, type: 'forecast', value: rate, total: curTotal, mo: curMo, sara: curSara, soraya: curSor });
+  }
+  return out;
+}
+
+function fmt(n) {
+  return Math.round(n).toLocaleString('en-US');
+}
+
+function renderTicker(rows, forecast) {
+  const last = rows[rows.length - 1];
+  const next = forecast[0];
+  const cards = [
+    { id: 'bal', text: `آخر رصيد: ${fmt(last.total)}` },
+    { id: 'mo', text: `MO: ${fmt(last.mo)}` },
+    { id: 'sara', text: `SARA: ${fmt(last.sara)}` },
+    { id: 'soraya', text: `SORAYA: ${fmt(last.soraya)}` },
+    { id: 'fc', text: `تنبؤ +1: ${fmt(next.total)}` }
+  ];
+  const savedOrder = JSON.parse(localStorage.getItem(TICKER_KEY) || '[]');
+  if (savedOrder.length) {
+    cards.sort((a, b) => (savedOrder.indexOf(a.id) === -1 ? 99 : savedOrder.indexOf(a.id)) - (savedOrder.indexOf(b.id) === -1 ? 99 : savedOrder.indexOf(b.id)));
+  }
+  const track = document.getElementById('tickerTrack');
+  track.innerHTML = '';
+  const all = [...cards, ...cards]; // تكرار لحركة مستمرة بلا فجوة
+  let draggedId = null;
+
+  all.forEach(item => {
+    const el = document.createElement('div');
+    el.className = 'ticker-item';
+    el.textContent = item.text;
+    el.draggable = true;
+    el.addEventListener('dragstart', () => { draggedId = item.id; el.classList.add('dragging'); });
+    el.addEventListener('dragend', () => el.classList.remove('dragging'));
+    el.addEventListener('dragover', e => e.preventDefault());
+    el.addEventListener('drop', () => {
+      if (!draggedId || draggedId === item.id) return;
+      const order = cards.map(c => c.id);
+      const from = order.indexOf(draggedId), to = order.indexOf(item.id);
+      order.splice(to, 0, order.splice(from, 1)[0]);
+      localStorage.setItem(TICKER_KEY, JSON.stringify(order));
+      renderAll();
+    });
+    track.appendChild(el);
+  });
+}
+
+function renderChart(rows, forecast) {
+  const mode = document.getElementById('chartMode').value;
+  const canvas = document.getElementById('chartCanvas');
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const actualSeries = mode === 'forecast' ? [] : rows;
+  const fcSeries = mode === 'actual' ? [] : forecast;
+  const combined = [...actualSeries, ...fcSeries];
+  if (!combined.length) return;
+
+  const vals = combined.map(d => d.total);
+  const minV = Math.min(...vals) * 0.9;
+  const maxV = Math.max(...vals) * 1.05;
+  const padL = 65, padR = 20, padT = 24, padB = 38;
+  const w = canvas.width - padL - padR;
+  const h = canvas.height - padT - padB;
+
+  const xPos = i => padL + (combined.length === 1 ? w / 2 : (i / (combined.length - 1)) * w);
+  const yPos = v => padT + h - ((v - minV) / ((maxV - minV) || 1)) * h;
+
+  // شبكة أفقية
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.fillStyle = '#475569';
+  ctx.font = '11px Tahoma';
+  for (let i = 0; i <= 4; i++) {
+    const v = minV + (i / 4) * (maxV - minV);
+    const y = yPos(v);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(canvas.width - padR, y); ctx.stroke();
+    ctx.fillText((v / 1e6).toFixed(2) + 'M', 6, y + 4);
+  }
+
+  // خط الفعلي
+  if (actualSeries.length) {
+    ctx.strokeStyle = '#0f766e';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    actualSeries.forEach((d, i) => {
+      const x = xPos(i), y = yPos(d.total);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  // خط التنبؤ
+  if (fcSeries.length) {
+    const offset = actualSeries.length;
+    ctx.strokeStyle = '#2563eb';
+    ctx.setLineDash([7, 5]);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    if (offset > 0) {
+      const prev = actualSeries[offset - 1];
+      ctx.moveTo(xPos(offset - 1), yPos(prev.total));
+    }
+    fcSeries.forEach((d, idx) => {
+      const x = xPos(offset + idx), y = yPos(d.total);
+      if (idx === 0 && offset === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+function renderAll() {
+  const rows = loadData();
+  const forecast = computeForecast(rows);
+  const last = rows[rows.length - 1];
+
+  document.getElementById('partnersSummary').innerHTML = `
+    <div class="p-box"><strong>MO</strong><span>${fmt(last.mo)}</span></div>
+    <div class="p-box"><strong>SARA</strong><span>${fmt(last.sara)}</span></div>
+    <div class="p-box"><strong>SORAYA</strong><span>${fmt(last.soraya)}</span></div>
+  `;
+
+  const mode = document.getElementById('chartMode').value;
+  const list = mode === 'actual' ? rows : mode === 'forecast' ? forecast : [...rows, ...forecast];
+
+  document.getElementById('ledgerBody').innerHTML = list.map(d => `
+    <tr style="${d.type === 'forecast' ? 'background:#eff6ff' : ''}">
+      <td>${d.period}</td>
+      <td>${d.type === 'forecast' ? 'تنبؤ' : d.type === 'flow' ? 'سحب/إيداع' : d.type === 'init' ? 'افتتاحي' : 'ربح'}</td>
+      <td>${d.type === 'profit_rate' ? d.value + '%' : fmt(d.value)}</td>
+      <td>${fmt(d.total)}</td>
+      <td>${fmt(d.mo)}</td>
+      <td>${fmt(d.sara)}</td>
+      <td>${fmt(d.soraya)}</td>
+    </tr>
+  `).join('');
+
+  renderTicker(rows, forecast);
+  renderChart(rows, forecast);
+}
+
+function exportJSON() {
+  const blob = new Blob([localStorage.getItem(STORAGE_KEY) || '[]'], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'partners_backup.json';
+  a.click();
+}
+
+function importJSON(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = JSON.parse(reader.result);
+      if (!Array.isArray(parsed) || !parsed.length) return alert('ملف غير صالح');
+      saveData(parsed);
+      renderAll();
+    } catch { alert('تعذر قراءة الملف'); }
+  };
+  reader.readAsText(file);
+}
+
+renderAll();
+</script>
+</body>
+</html>
